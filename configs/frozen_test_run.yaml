@@ -1,0 +1,104 @@
+# FROZEN 2026-12-09 for the full test-split run (scripts/full_run.py). Do not edit.
+# Copied from configs/default.yaml after the dev-split ablation and the keyphrase MMR fix.
+# Choices made on the dev split only: see results/dev_report.md.
+# Every experiment knob lives here. Scripts take --config to point at another file.
+
+seed: 13
+
+paths:
+  pens_dir: data/raw/pens
+  processed_dir: data/processed
+  results_dir: results
+
+data:
+  min_readers_per_article: 3   # drop articles with fewer readers
+  sample_articles: 500         # seeded random sample for the main runs
+  dev_triples: 20              # tiny dev set for smoke tests
+  dev_split_triples: 200       # dev split (whole articles) carved out of the sample for prompt/model choices
+
+prompt:
+  n_history: 20                # titles shown in raw / shuffled: a seeded random sample of the history
+  history_seed: 13             # (clicks have no timestamps, so "most recent" is not available)
+  history_position: before     # history block before the article ("after" = article first)
+  k_keyphrases: 6              # phrases shown in keyphrase
+  max_article_tokens: 400      # body is cut to this many tokens (scorer's tokenizer)
+  max_total_tokens: 1024       # whole prompt (prefix + target) must fit; only the body is cut further
+  # Template pieces. {items} is one "- item" line per history entry.
+  # Joined they reproduce exactly:
+  #   Headlines this reader clicked recently:
+  #   - <title 1>
+  #   - ...
+  #   Article: <first 400 tokens of body>
+  #   Headline written for this reader: <y>
+  history_header: "Headlines this reader clicked recently:"
+  # Header used for the keyphrase condition (the prompt ablation also tries "This reader is interested in:").
+  keyphrase_header: "Headlines this reader clicked recently:"
+  item_format: "- {item}"
+  article_format: "Article: {body}"
+  target_lead: "Headline written for this reader: "   # prefix ends here; target y follows
+
+keyphrases:
+  model: sentence-transformers/all-MiniLM-L6-v2
+  ngram_range: [1, 2]
+  stop_words: english
+  # MMR on (2026-12-09, after the dev ablation): without it the 6 phrases repeated each other
+  # ("diet", "diet exactly"). Checked on dev only: results/ablation_* with --variants keyphrase.
+  use_mmr: true
+  diversity: 0.5
+
+scoring:
+  backend: mlx                 # mlx (main) | torch (reference: MPS, else CPU)
+  batch_size: auto             # int, or "auto" (start at max_auto_batch and halve on OOM)
+  max_auto_batch: 16
+  mlx:
+    # Unquantized, converted from the original HF repos. fp32 (with TF32 off, see uss/__init__.py)
+    # by decision of 2026-12-07: in bf16 the two backends differed by up to 0.10 nats/token and
+    # picked a different winning history in 3/20 dev triples (check_backends_20261206_222841).
+    dtype: float32
+    # MLX keeps freed GPU buffers in a cache for reuse. Its default limit is the whole RAM, and with
+    # prompts of varying length it grew to 13 GB on Llama-3.2-1B (memory pressure yellow, swap).
+    cache_limit_gb: 2
+  torch:
+    device: auto               # mps if available, else cpu
+    dtype: float32             # reference precision; the agreement check uses scoring.mlx.dtype
+
+models:
+  scorers:                     # 1B-class scorers, all triaged; batch_size = best MLX batch from triage
+    - id: meta-llama/Llama-3.2-1B
+      batch_size: 8
+    - id: Qwen/Qwen3-0.6B-Base
+      batch_size: 4
+    - id: google/gemma-3-1b-pt
+      batch_size: 4
+  fallback_scorers:            # triaged only if every loaded 1B scorer is at chance
+    - id: meta-llama/Llama-3.2-3B
+  generator: HuggingFaceTB/SmolLM2-1.7B-Instruct
+  test_model: sshleifer/tiny-gpt2                               # tokenizer-level tests (GPT-2 BPE)
+  test_model_backends: trl-internal-testing/tiny-Qwen3ForCausalLM  # tiny Qwen3 with safetensors: runs on both backends
+
+full_run:                      # the test-split experiment (scripts/full_run.py)
+  scorers: [Qwen/Qwen3-0.6B-Base, meta-llama/Llama-3.2-1B]   # in this order
+  conditions: [none, raw, keyphrase]
+  articles_per_chunk: 20                                   # scores saved per chunk; done chunks skipped
+  out_dir: results/full_run_test
+
+ablation:                      # prompt variants tried on the dev split (scripts/ablation.py)
+  variants:
+    N5:            {condition: raw, n_history: 5}
+    N10:           {condition: raw, n_history: 10}
+    N20:           {condition: raw, n_history: 20}
+    article_first: {condition: raw, n_history: 20, history_position: after}
+    keyphrase:     {condition: keyphrase}
+    interest:      {condition: keyphrase, keyphrase_header: "This reader is interested in:"}
+
+triage:
+  throughput_prompt_tokens: 1000
+  throughput_batch_sizes: [1, 4, 8, 16]   # MLX sweep; stops early on memory pressure or new swap
+  throughput_repeats: 3
+  benchmark_runs: 2                       # every benchmark is run twice (thermal throttling)
+  torch_batch_size: 8                     # PyTorch-MPS best batch from the 2026-12-05 triage
+  chance_p_value: 0.05                    # a scorer is "at chance" if the exact test p >= this
+  sanity_triples: 50
+  hinglish:
+    dataset: LingoIITGN/COMI-LINGUA
+    n_sentences: 50
