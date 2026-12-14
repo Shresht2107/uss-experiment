@@ -1,0 +1,42 @@
+[project]
+name = "uss"
+version = "0.1.0"
+description = "User-Specificity Score (USS) mini experiment on PENS"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "accelerate>=1.15.0",
+    "datasets>=5.2.0",
+    "huggingface-hub>=2.6.0",
+    "keybert>=0.9.0",
+    "matplotlib>=3.10.9",
+    "mlx>=0.32.5",
+    "mlx-lm>=0.32.2",
+    "numpy>=2.2.6",
+    "pandas>=2.3.3",
+    "pyarrow>=25.0.1",
+    "pyyaml>=6.0.4",
+    "scipy>=1.15.3",
+    "sentence-transformers>=6.3.0",
+    "torch>=2.14.1",
+    "tqdm>=4.70.1",
+    "transformers>=5.20.2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/uss"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "-m 'not slow'"   # slow tests load Qwen3-0.6B-Base: run them with `pytest -m slow`
+
+[dependency-groups]
+dev = [
+    "nbformat>=5.11.1",
+    "pytest>=9.2.0",
+]

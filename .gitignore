@@ -1,0 +1,29 @@
+# data and outputs (keep the folder markers)
+data/raw/*
+data/processed/*
+results/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!results/.gitkeep
+# triage report is small and worth versioning
+!results/triage_report.md
+!results/dev_report.md
+!results/test_report.md
+!results/test_report_figures/
+
+# converted MLX checkpoints (rebuild with scripts/convert_mlx.py)
+models/
+
+# python / envs / caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.cache/
+*.egg-info/
+.DS_Store
+
+# secrets
+.env
+.env.*
