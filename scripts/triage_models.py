@@ -1,6 +1,6 @@
 """Model triage on this Mac: footprint, throughput, sanity signal, Hinglish readiness, cost estimate.
 
-    uv run python scripts/triage_models.py [--models ID ...] [--allow-large-download]
+    uv run python scripts/triage_models.py [--models ID ...] [--dtype D] [--allow-large-download]
 
 For each scorer (models.scorers in the config):
   * MLX (main backend, scoring.mlx.dtype): load an unquantized checkpoint converted from the
@@ -346,8 +346,11 @@ def main():
     ap.add_argument("--allow-large-download", action="store_true",
                     help=f"allow model repos over {MAX_DOWNLOAD_GB} GB (ask the user first)")
     ap.add_argument("--allow-battery", action="store_true")
+    ap.add_argument("--dtype", default=None, help="MLX dtype for this triage (default: scoring.mlx.dtype)")
     args = ap.parse_args()
     cfg = load_config(args.config)
+    if args.dtype:
+        cfg["scoring"]["mlx"]["dtype"] = args.dtype     # saved with the run's config.yaml
     set_seed(cfg["seed"])
 
     if power_source() != "AC Power" and not args.allow_battery:

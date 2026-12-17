@@ -1,6 +1,6 @@
 """Positive controls on the dev split: can each method find reader signal when we plant it?
 
-    uv run python scripts/leak_check.py [--mode embedding|lm|both]
+    uv run python scripts/leak_check.py [--mode embedding|lm|both] [--model ID] [--dtype D] [--batch-size N]
 
 We plant each reader's OTHER gold headlines (headlines they wrote for other articles) into their
 profile, for the true reader and every competing reader alike. If a method cannot match readers even
@@ -15,8 +15,9 @@ Never planted, for a target (reader u, article d, headline y):
 
 embedding: the MiniLM profile is the mean of history titles (article d removed) plus ALL the reader's
     pool headlines (articles != d).
-lm: Qwen3-0.6B-Base on the raw prompt (20 sampled titles), with up to 5 pool headlines (seeded pick,
-    articles != d) appended to each reader's list.
+lm: an LM scorer (default Qwen3-0.6B-Base; --model for another, --dtype / --batch-size to override the
+    config) on the raw prompt (20 sampled titles), with up to 5 pool headlines (seeded pick, articles != d)
+    appended to each reader's list.
 Writes results/leak_check_<timestamp>/: leak_check.json and per-target CSVs.
 """
 
@@ -84,12 +85,13 @@ def embedding_check(dev, pool, cfg):
                  "target_text_among_planted": text_collisions(dev, pool, None, 0)}
 
 
-def lm_check(dev, pool, cfg):
+def lm_check(dev, pool, cfg, model_id=LM_MODEL, dtype=None, batch_size=None):
     from uss.jobs import build_jobs
     from uss.scoring import make_scorer
     seed = cfg["prompt"]["history_seed"]
-    entry = next(e for e in cfg["models"]["scorers"] if e["id"] == LM_MODEL)
-    scorer = make_scorer(LM_MODEL, cfg["scoring"], backend="mlx", batch_size=entry.get("batch_size", 4))
+    entry = next(e for e in cfg["models"]["scorers"] + cfg["models"]["fallback_scorers"] if e["id"] == model_id)
+    scorer = make_scorer(model_id, cfg["scoring"], backend="mlx", dtype=dtype,
+                         batch_size=batch_size or entry.get("batch_size", 4))
     extra = lambda k, art: planted(pool, k, art, LM_PLANTED, seed)
     pairs, meta = build_jobs(dev, ["raw"], cfg["prompt"], scorer.tokenizer, extra_items_fn=extra)
     meta["s"] = scorer.mean_logprobs(pairs)
@@ -106,6 +108,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
     ap.add_argument("--mode", choices=["embedding", "lm", "both"], default="both")
+    ap.add_argument("--model", default=LM_MODEL, help="LM scorer for --mode lm/both")
+    ap.add_argument("--dtype", default=None, help="MLX dtype (default: scoring.mlx.dtype)")
+    ap.add_argument("--batch-size", type=int, default=None, help="default: the scorer's config entry")
     args = ap.parse_args()
     cfg = load_config(args.config)
     proc = PROJECT_ROOT / cfg["paths"]["processed_dir"]
@@ -119,7 +124,7 @@ def main():
             tab.to_csv(run.dir / "embedding_targets.csv", index=False)
             print("embedding:", out["embedding"])
         if args.mode in ("lm", "both"):
-            meta, tab, out["lm"] = lm_check(dev, pool, cfg)
+            meta, tab, out["lm"] = lm_check(dev, pool, cfg, args.model, args.dtype, args.batch_size)
             meta.to_csv(run.dir / "lm_scores.csv", index=False)
             tab.to_csv(run.dir / "lm_targets.csv", index=False)
             print("lm:", out["lm"])

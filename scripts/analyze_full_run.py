@@ -27,7 +27,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from uss.metrics import matches_above_chance_p, triple_table  # noqa: E402
+from uss.metrics import article_bootstrap, matches_above_chance_p, triple_table  # noqa: E402
 from uss.utils import PROJECT_ROOT, RunLog, load_config  # noqa: E402
 
 FROZEN = PROJECT_ROOT / "configs" / "frozen_test_run.yaml"
@@ -59,17 +59,6 @@ def load_scores(scores_dir: Path, mid: str, conditions, n_chunks, allow_incomple
 
 
 # ---------- statistics -------------------------------------------------------------------
-
-def article_bootstrap(tab: pd.DataFrame, col: str, seed: int) -> tuple[float, float]:
-    """95% percentile CI of the mean of `col` over targets, resampling whole ARTICLES with
-    replacement (targets of one article share histories, so they are not independent)."""
-    per_art = tab.groupby("article_id")[col].agg(["sum", "count"])
-    sums, counts = per_art["sum"].to_numpy(float), per_art["count"].to_numpy(float)
-    pick = np.random.default_rng(seed).integers(0, len(sums), (B, len(sums)))
-    vals = sums[pick].sum(1) / counts[pick].sum(1)
-    lo, hi = np.percentile(vals, [2.5, 97.5])
-    return float(lo), float(hi)
-
 
 def critical_matches(chances) -> int:
     """Smallest k with P(X >= k) <= ALPHA under chance."""

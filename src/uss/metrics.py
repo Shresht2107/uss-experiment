@@ -97,3 +97,14 @@ def summarize(table: pd.DataFrame) -> dict:
         out["mean_history_gain"] = float(table.history_gain.mean())
         out["history_gain_negative_share"] = float((table.history_gain < 0).mean())
     return out
+
+
+def article_bootstrap(tab: pd.DataFrame, col: str, seed: int, n_boot: int = 2000) -> tuple[float, float]:
+    """95% percentile CI of the mean of `col` over targets, resampling whole ARTICLES with
+    replacement (targets of one article share histories, so they are not independent)."""
+    per_art = tab.groupby("article_id")[col].agg(["sum", "count"])
+    sums, counts = per_art["sum"].to_numpy(float), per_art["count"].to_numpy(float)
+    pick = np.random.default_rng(seed).integers(0, len(sums), (n_boot, len(sums)))
+    vals = sums[pick].sum(1) / counts[pick].sum(1)
+    lo, hi = np.percentile(vals, [2.5, 97.5])
+    return float(lo), float(hi)
