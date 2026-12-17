@@ -1,6 +1,7 @@
 """Analysis of the full test-split run: every number and plot that goes into results/test_report.md.
 
     uv run python scripts/analyze_full_run.py [--allow-incomplete]
+    uv run python scripts/analyze_full_run.py --scorers meta-llama/Llama-3.2-3B --conditions none raw
 
 Inputs (latest of each unless given):
     results/full_run_test/scores/<model>/<condition>/chunk_*.csv     LM scores (scripts/full_run.py)
@@ -125,11 +126,13 @@ def style(ax, title):
 
 def plot_uss_hist(tabs, path):
     models = list(tabs)
-    fig, axes = plt.subplots(len(models), 2, figsize=(9, 3.2 * len(models)), squeeze=False, sharex=True)
+    conds = list(tabs[models[0]])
+    fig, axes = plt.subplots(len(models), len(conds), figsize=(4.5 * len(conds), 3.2 * len(models)),
+                             squeeze=False, sharex=True)
     allv = np.concatenate([t.uss for m in models for t in tabs[m].values()])
     bins = np.linspace(np.percentile(allv, 0.5), np.percentile(allv, 99.5), 50)
     for r, m in enumerate(models):
-        for c, cond in enumerate(["raw", "keyphrase"]):
+        for c, cond in enumerate(conds):
             ax, t = axes[r][c], tabs[m][cond]
             ax.hist(np.clip(t.uss, bins[0], bins[-1]), bins=bins, color=COND_COLOR[cond], edgecolor="white", linewidth=0.5)
             ax.axvline(0, color=INK, linewidth=1.2)
@@ -173,7 +176,7 @@ def plot_gain(tabs, path):
     fig, ax = plt.subplots(figsize=(7.5, 4))
     pos, labels = [], []
     for i, m in enumerate(models):
-        for j, cond in enumerate(["raw", "keyphrase"]):
+        for j, cond in enumerate(tabs[m]):
             x = i * 3 + j
             vals = tabs[m][cond].history_gain.to_numpy()
             bp = ax.boxplot(vals, positions=[x], widths=0.6, showfliers=False, patch_artist=True,
@@ -211,6 +214,8 @@ def tables_md(out) -> str:
     lines.append(f"| MiniLM centroid (no LM) | all history titles | {e['matches']} / {e['expected_matches']:.1f} | "
                  f"{e['matching_accuracy']:.3f} vs {e['chance']:.3f} ({e['accuracy_ci95'][0]:.3f}–"
                  f"{e['accuracy_ci95'][1]:.3f}) | {e['p_above_chance']:.3f} | n/a | n/a |")
+    if not out["paired_raw_minus_keyphrase"]:
+        return "\n".join(lines) + "\n"
     lines += ["", "| scorer | raw − keyphrase: accuracy (95% CI) | raw − keyphrase: mean USS (95% CI) |", "|---|---|---|"]
     for m, d in out["paired_raw_minus_keyphrase"].items():
         lines.append(f"| {m} | {d['accuracy_diff']:+.4f} {ci(d['accuracy_diff_ci95'])} | "
@@ -222,9 +227,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(FROZEN))
     ap.add_argument("--allow-incomplete", action="store_true", help="analyse whatever chunks exist (testing)")
+    ap.add_argument("--scorers", nargs="+", default=None, help="default: full_run.scorers")
+    ap.add_argument("--conditions", nargs="+", default=None, help="default: full_run.conditions")
     args = ap.parse_args()
     cfg = load_config(args.config)
     fr = cfg["full_run"]
+    fr.update({k: v for k, v in {"scorers": args.scorers, "conditions": args.conditions}.items() if v})
     seed = cfg["seed"]
     test = pd.read_parquet(PROJECT_ROOT / cfg["paths"]["processed_dir"] / "split_test.parquet")
     n_chunks = -(-test.article_id.nunique() // fr["articles_per_chunk"])
@@ -255,8 +263,9 @@ def main():
                 out["lm"].setdefault(mid, {})[cond] = condition_summary(tab, seed)
                 print(mid, cond, {k: v for k, v in out["lm"][mid][cond].items() if "ci" not in k})
             pd.concat(tabs[mid].values()).to_csv(run.dir / f"targets_{mid.replace('/', '__')}.csv", index=False)
-            out["paired_raw_minus_keyphrase"][mid], pairs[mid] = paired(tabs[mid]["raw"], tabs[mid]["keyphrase"], seed)
-            print(mid, "raw - keyphrase", out["paired_raw_minus_keyphrase"][mid])
+            if {"raw", "keyphrase"} <= set(tabs[mid]):
+                out["paired_raw_minus_keyphrase"][mid], pairs[mid] = paired(tabs[mid]["raw"], tabs[mid]["keyphrase"], seed)
+                print(mid, "raw - keyphrase", out["paired_raw_minus_keyphrase"][mid])
 
         base_dir = latest("baseline_embed_*/test_all_titles.csv").parent
         btab = pd.read_csv(base_dir / "test_all_titles.csv", dtype={"article_id": str})
@@ -270,12 +279,15 @@ def main():
         chances = 1 / test.article_id.map(test.groupby("article_id").reader_id.nunique()).to_numpy()
         out["mde"] = mde(chances)
         print("MDE", out["mde"])
-        leak_dir = latest("leak_check_*/leak_check.json").parent
+        # The positive-control run with both checks (later leak-check runs add other LM scorers only).
+        leak_dir = max(p.parent for p in (PROJECT_ROOT / "results").glob("leak_check_*/leak_check.json")
+                       if "embedding" in json.loads(p.read_text()))
         out["leak_check_dev"] = {"source": str(leak_dir), **json.loads((leak_dir / "leak_check.json").read_text())}
 
         if tabs:
             plot_uss_hist(tabs, run.dir / "uss_histogram.png")
-            plot_raw_vs_kp(pairs, run.dir / "uss_raw_vs_keyphrase.png")
+            if pairs:
+                plot_raw_vs_kp(pairs, run.dir / "uss_raw_vs_keyphrase.png")
             plot_gain(tabs, run.dir / "history_gain_by_condition.png")
             (run.dir / "tables.md").write_text(tables_md(out))
         run.save_json("analysis.json", out)

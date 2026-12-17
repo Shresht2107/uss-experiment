@@ -1,6 +1,8 @@
 """The full experiment on the test split, with the frozen configuration. Resumable.
 
     uv run python scripts/full_run.py            # start, or resume after a stop
+    uv run python scripts/full_run.py --scorers meta-llama/Llama-3.2-3B --conditions none raw \
+        --dtype bfloat16 --batch-size 4          # a further scorer, without editing the frozen config
 
 Reads configs/frozen_test_run.yaml (its SHA-256 goes in every run log). For each scorer in
 `full_run.scorers` (Qwen first, then Llama) and each condition in `full_run.conditions`, the test
@@ -10,6 +12,10 @@ scores are written to
 A chunk whose file exists is skipped, so after a stop (power, crash, Ctrl-C) the same command carries
 on where it left off. Files are written to a temporary name and renamed, so a chunk is either
 complete or absent. Keyphrases are extracted once into results/full_run_test/keyphrases.json.
+
+--scorers / --conditions / --dtype / --batch-size override full_run.scorers, full_run.conditions,
+scoring.mlx.dtype and the scorer's batch size for this run only. The frozen config file is unchanged
+(its SHA-256 is still recorded) and the overrides are saved in the run log.
 
 Progress, with an ETA for the current scorer, is printed and appended to
 results/full_run_test/progress.log. Runs under `caffeinate -i`; refuses to start on battery.
@@ -79,6 +85,10 @@ def keyphrases(test, cfg, path: Path, prog: Progress) -> dict:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(FROZEN))
+    ap.add_argument("--scorers", nargs="+", default=None, help="default: full_run.scorers")
+    ap.add_argument("--conditions", nargs="+", default=None, help="default: full_run.conditions")
+    ap.add_argument("--dtype", default=None, help="MLX dtype (default: scoring.mlx.dtype)")
+    ap.add_argument("--batch-size", type=int, default=None, help="default: the scorer's config entry")
     args = ap.parse_args()
     cfg = load_config(args.config)
     cfg_sha = hashlib.sha256(Path(args.config).read_bytes()).hexdigest()
@@ -88,6 +98,12 @@ def main():
     subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
 
     fr = cfg["full_run"]
+    overrides = {k: v for k, v in {"scorers": args.scorers, "conditions": args.conditions}.items() if v}
+    fr.update(overrides)
+    if args.dtype:
+        cfg["scoring"]["mlx"]["dtype"] = overrides["dtype"] = args.dtype
+    if args.batch_size:
+        overrides["batch_size"] = args.batch_size
     out = PROJECT_ROOT / fr["out_dir"]
     out.mkdir(parents=True, exist_ok=True)
     prog = Progress(out / "progress.log")
@@ -97,22 +113,23 @@ def main():
     chunks = [arts[i:i + size] for i in range(0, len(arts), size)]
 
     with RunLog("full_run", cfg, results_dir=out) as run:
-        run.extra.update(config_file=str(args.config), config_sha256=cfg_sha,
+        run.extra.update(config_file=str(args.config), config_sha256=cfg_sha, overrides=overrides,
                          test={"articles": len(arts), "triples": len(test)}, chunks=len(chunks))
         prog.log(f"start: config sha256 {cfg_sha[:12]}, {len(arts)} articles, {len(test)} triples, "
-                 f"{len(chunks)} chunks per scorer and condition")
-        kp = keyphrases(test, cfg, out / "keyphrases.json", prog)
+                 f"{len(chunks)} chunks per scorer and condition, overrides {overrides or 'none'}")
+        kp = keyphrases(test, cfg, out / "keyphrases.json", prog) if "keyphrase" in fr["conditions"] else {}
         kp_fn = lambda k, art, titles, body: kp[f"{k}|{art}"]
 
         for mid in fr["scorers"]:
-            entry = next(e for e in cfg["models"]["scorers"] if e["id"] == mid)
+            entry = next(e for e in cfg["models"]["scorers"] + cfg["models"]["fallback_scorers"] if e["id"] == mid)
             slug = mid.replace("/", "__")
             todo = [(c, i) for c in fr["conditions"] for i in range(len(chunks))
                     if not (out / "scores" / slug / c / f"chunk_{i:03d}.csv").exists()]
             if not todo:
                 prog.log(f"{mid}: all chunks done")
                 continue
-            scorer = make_scorer(mid, cfg["scoring"], backend="mlx", batch_size=entry.get("batch_size", 4))
+            scorer = make_scorer(mid, cfg["scoring"], backend="mlx",
+                                 batch_size=args.batch_size or entry.get("batch_size", 4))
             run.extra.setdefault("scorers", {})[mid] = scorer.describe()
             # Build every remaining job first, so the ETA knows the total.
             jobs = {}
