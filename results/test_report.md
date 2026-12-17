@@ -171,3 +171,125 @@ headline's likelihood less than raw titles do.
 - **The positive controls are on dev**, with 200 targets, so their own p values are borderline.
 - **Not done:** triage of the Llama-3.2-3B fallback. It is downloaded at revision `13afe512` but
   untested. A larger scorer is the obvious next test, given that both 1B-class scorers are at chance here.
+
+## Addendum (2026-12-17): scorer size and dose-response
+
+Two checks added after the main run. Sources, all saved under `results/`:
+- `triage_models_20261217_165934/`: the 3B triage, with `dtype_choice.json` (also summarised in `triage_report.md`).
+- `leak_check_20261217_165234/` (Llama-3.2-1B) and `leak_check_20261217_171145/` (Llama-3.2-3B): LM leak checks on dev.
+- `full_run_test/full_run_20261217_173021/` and `full_run_test/progress.log`: the 3B test run.
+- `analyze_full_run_20261217_212742/`: `analysis.json`, `tables.md` and plots for the 3B run.
+- `dose_response_20261217_163408/`: `dose_response.json`, per-target CSVs and the plot.
+
+### Scorer size: Llama-3.2-3B on test
+
+**Triage and precision.** Revision `13afe512`, MLX, unquantized.
+- **fp32 was used.** The rule was set before the triage ran: fp32 if peak memory + MLX cache at the
+  best batch is at most 16 GB, memory pressure stays normal and the swap-growth stop does not fire;
+  otherwise bf16.
+  - At the best batch (4), peak + cache is 14.16 + 1.40 = 15.56 GB, a margin of 0.44 GB.
+  - Memory pressure reached "warning" only at batch 16.
+- **Sanity set:** 5 / 7.0 matches (p = 0.85).
+
+**Run.**
+- **Config:** the same frozen config, SHA-256 `00c86e045568…`, with overrides recorded in the run
+  log and in `progress.log`:
+  - scorer Llama-3.2-3B;
+  - conditions `none` and `raw` only;
+  - dtype float32, batch size 4.
+- **Coverage:** 24 / 24 chunks for each condition, with no interruptions.
+- **Time:** 14,199 s (3.9 h).
+- **Pass rate:** 1.44 passes/s overall.
+
+The 1B and 0.6B rows below are repeated from the main table.
+
+| method | condition | matches / expected | accuracy vs chance (95% CI) | lift | p | mean USS (95% CI) | mean history gain, nats/tok (95% CI) |
+|---|---|---|---|---|---|---|---|
+| **Llama-3.2-3B** | raw | 467 / 468.6 | 0.172 vs 0.172 (0.158–0.186) | −0.001 | 0.541 | −0.0018 [−0.0045, +0.0011] | −0.237 [−0.249, −0.224] |
+| Llama-3.2-1B | raw | 509 / 468.6 | 0.187 vs 0.172 (0.173–0.202) | +0.015 | 0.021 | −0.0013 [−0.0040, +0.0015] | −0.326 [−0.338, −0.313] |
+| Qwen3-0.6B-Base | raw | 495 / 468.6 | 0.182 vs 0.172 (0.169–0.196) | +0.010 | 0.092 | +0.0010 [−0.0013, +0.0035] | −0.159 [−0.172, −0.146] |
+
+- **The 3B scorer is at chance on test.** It matches 467 targets against 468.6 expected, slightly
+  fewer than chance.
+- **Mean USS for 3B is −0.0018**, with a CI that includes 0. USS > 0 for 49.4% of targets.
+- **History again lowers the headline's likelihood.** History gain is negative for 91.2% of targets.
+  The 3B mean (−0.237) lies between Qwen (−0.159) and Llama-1B (−0.326).
+- **The 3B raw cell is a fifth LM test.** With 5 tests, Bonferroni puts the Llama-1B raw cell at
+  0.021 × 5 = 0.105.
+
+![Llama-3.2-3B USS histogram](test_report_figures/uss_histogram_llama3b.png)
+
+![Llama-3.2-3B history gain](test_report_figures/history_gain_llama3b.png)
+
+### LM leak checks on dev, all three scorers
+
+The setup is the same as the Qwen control above:
+- 5 of the reader's other gold headlines are added after the 20 history titles.
+- Excluded from the planted headlines: the target, every headline for the same article, and every
+  test-split article.
+- 0 planted headlines have the target's text, in every run.
+- The leak-check script reports no CI for mean USS.
+
+| scorer | matches / expected | accuracy vs chance | p | mean USS | USS > 0 |
+|---|---|---|---|---|---|
+| Qwen3-0.6B-Base | 41 / 32.0 | 0.205 vs 0.160 | 0.052 | +0.0134 | 60.5% |
+| Llama-3.2-1B | 47 / 32.0 | 0.235 vs 0.160 | 0.0033 | +0.0360 | 60.5% |
+| Llama-3.2-3B | 51 / 32.0 | 0.255 vs 0.160 | 0.0003 | +0.0262 | 57.5% |
+
+- **Both Llama models detect the planted headlines more clearly than Qwen.** The 3B model has the
+  most matches; the 1B model has the higher mean USS.
+- **On test, all three are at or near chance.** For both Llama models, the planted control works on
+  dev, yet real histories give no signal on test that survives correction. So the null on test is
+  not because these scorers are blind to reader-specific text when it is there.
+
+### Dose-response control (dev, Qwen3-0.6B-Base, 200 targets)
+
+**Design.**
+- k = 0, 2, 5, 10 and 20 of the reader's other gold headlines are planted after the 20 history titles.
+- The exclusions are the same as in the leak check.
+- **Every reader's list has 20 + k items at each k**, so within a k only the content differs between
+  readers.
+- The planted sets are nested: the k = 5 set contains the k = 2 set, and so on.
+- **Eligibility:** the script asserts that every list gets exactly k planted headlines, and the run
+  finished with status ok, so no reader ran short at k = 20.
+- 0 planted headlines have the target's text.
+- **CIs:** percentile article-level bootstraps, with 2,000 resamples.
+- **Run time:** 1,090 s.
+
+| k | list length | matches / expected | accuracy vs chance (95% CI) | p | mean USS (95% CI) | USS > 0 |
+|---|---|---|---|---|---|---|
+| 0 | 20 | 38 / 32.0 | 0.190 vs 0.160 (0.137–0.254) | 0.142 | +0.0011 [−0.0083, +0.0102] | 51.5% |
+| 2 | 22 | 38 / 32.0 | 0.190 vs 0.160 (0.146–0.237) | 0.142 | +0.0067 [−0.0048, +0.0176] | 51.5% |
+| 5 | 25 | 41 / 32.0 | 0.205 vs 0.160 (0.148–0.270) | 0.052 | +0.0134 [+0.0008, +0.0263] | 60.5% |
+| 10 | 30 | 48 / 32.0 | 0.240 vs 0.160 (0.179–0.307) | 0.0019 | +0.0269 [+0.0130, +0.0415] | 62.5% |
+| 20 | 40 | 53 / 32.0 | 0.265 vs 0.160 (0.201–0.339) | 0.0001 | +0.0346 [+0.0053, +0.0615] | 63.5% |
+
+![Dose-response](test_report_figures/dose_response_qwen_dev.png)
+
+**Consistency with earlier runs.**
+- k = 0 reproduces the dev N20 ablation cell: 38 / 32.0, +0.0011.
+- k = 5 reproduces the earlier Qwen leak check: 41 / 32.0, +0.0134.
+
+**How the score responds to k.**
+- **Mean USS rises steadily with k.** Its CI first excludes 0 at k = 5.
+- **Matching responds more slowly.** It stays at 38 for k ≤ 2, and p first drops below 0.05 at k = 10.
+- **USS picks up planted signal at smaller doses than matching does.** The k = 2 effect is not
+  detectable on 200 targets by either measure.
+- **The k = 20 CI is wide** (+0.0053 to +0.0615), so the step from k = 10 to k = 20 is not
+  well resolved.
+
+**Comparison with test.**
+- On test, Qwen's raw mean USS has an upper CI bound of +0.0035. That is below the k = 2 point
+  estimate here (+0.0067).
+- These are different splits, so this is only a rough scale. Whatever reader signal the real
+  histories carry, it is smaller than adding 2 of the reader's own other headlines.
+
+**Caveat:** list length grows with k (20 → 40). Readers are compared at the same length within each
+k, but across k the dose is confounded with list length. The design does not separate the two.
+
+### Updates to earlier statements in this report
+
+- "There is no leak check for Llama" (Positive controls) and "Not done: triage of the Llama-3.2-3B
+  fallback" (Caveats) are superseded by this addendum.
+- **The bottom line is unchanged:** no scorer, including the 3x larger Llama-3.2-3B, shows
+  reader-specific signal on test that survives correction.

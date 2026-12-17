@@ -127,7 +127,7 @@ def style(ax, title):
 def plot_uss_hist(tabs, path):
     models = list(tabs)
     conds = list(tabs[models[0]])
-    fig, axes = plt.subplots(len(models), len(conds), figsize=(4.5 * len(conds), 3.2 * len(models)),
+    fig, axes = plt.subplots(len(models), len(conds), figsize=(max(4.5 * len(conds), 8.5), 3.2 * len(models)),
                              squeeze=False, sharex=True)
     allv = np.concatenate([t.uss for m in models for t in tabs[m].values()])
     bins = np.linspace(np.percentile(allv, 0.5), np.percentile(allv, 99.5), 50)
