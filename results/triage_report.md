@@ -10,12 +10,23 @@ The run was stopped during the Llama-3.2-3B fallback download, so `run_info.json
 `triage_table.md` were not written. The table below was produced by the script's own `fmt_table`
 from the per-model JSON files. The fallback is still downloading and will be added when it is done.
 
+**Llama-3.2-3B fallback (added 2026-12-17).** Run `results/triage_models_20261217_165934/`, revision
+`13afe512`, MLX fp32, the same script and settings (`--models meta-llama/Llama-3.2-3B --dtype float32`).
+- **Footprint:** 12.85 GB in use after loading, peak 15.67 GB (at batch 16), MLX cache up to 2.42 GB.
+- **Batch sweep:** memory pressure reached "warning" at batch 16 in both runs, so the sweep stopped
+  there. Best batch is 4 (0.89 / 0.99 passes/s on 1,000-token prompts).
+- **fp32 or bf16:** fp32 was kept by a rule set before the run: at the best batch, peak + cache
+  ≤ 16 GB, memory pressure normal, and the swap-growth stop not fired. Peak + cache at batch 4 is
+  14.16 + 1.40 = 15.56 GB, a margin of 0.44 GB (`dtype_choice.json`). It fits, but not by much.
+- **Sanity check:** at chance, 5 / 7.0 (p = 0.85).
+- **Hinglish/English loss ratio:** 1.28 per token, the lowest of the four scorers.
+
 | model | loaded | backend | checkpoint | peak mem in use (GB) | max MLX cache (GB) | best batch | MLX passes/s @1k tok (run 1 / run 2) | PyTorch-MPS passes/s @1k tok, batch 8 (run 1 / run 2) | match acc vs chance (raw, 48 triples), p | history gain raw−none (nats/tok) | Hinglish/English loss (per token) | projected full run (h) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | meta-llama/Llama-3.2-1B | y | mlx float32 | meta-llama/Llama-3.2-1B@4e20de36 → MLX float32 (unquantized) | 7.14 | 2.06 | 8 | 2.83 / 2.74 | 2.54 / 2.56 | 0.125 vs 0.146, p = 0.72 | −0.329 | 1.400 | 5.99 (≈3.88 at real prompt length) |
 | Qwen/Qwen3-0.6B-Base | y | mlx float32 | Qwen/Qwen3-0.6B-Base@da87bfb6 → MLX float32 (unquantized) | 4.15 | 2.1 | 4 | 5.30 / 5.31 | 4.13 / 4.13 | 0.188 vs 0.146, p = 0.26 | −0.213 | 1.471 | 3.16 (≈2.06 at real prompt length) |
 | google/gemma-3-1b-pt | y | mlx float32 | google/gemma-3-1b-pt@fcf18a2a → MLX float32 (unquantized) | 7.13 | 2.1 | 4 | 3.31 / 3.35 | 2.75 / 2.90 | 0.208 vs 0.146, p = 0.15 | −0.512 | 1.558 | 5.02 (≈3.31 at real prompt length) |
-| meta-llama/Llama-3.2-3B (fallback) | pending (downloading) | | | | | | | | | | | |
+| meta-llama/Llama-3.2-3B (fallback, 2026-12-17) | y | mlx float32 | meta-llama/Llama-3.2-3B@13afe512 → MLX float32 (unquantized) | 15.67 | 2.42 | 4 | 0.89 / 0.99 | 0.87 / 0.87 | 0.104 vs 0.146, p = 0.85 | -0.300 | 1.283 | 17.79 (≈11.37 at real prompt length) |
 
 Notes on the columns:
 - **Peak mem in use** is MLX's peak counter (`mx.get_peak_memory()`), the highest point over
